@@ -46,6 +46,13 @@ def workbuddy_dir() -> Path:
     )
 
 
+def antigravity_dir() -> Path:
+    """Google Antigravity CLI data (``TOKENBOARD_ANTIGRAVITY_DIR`` overrides)."""
+    return _env_path(
+        "TOKENBOARD_ANTIGRAVITY_DIR", Path.home() / ".gemini" / "antigravity-cli"
+    )
+
+
 def codex_dir() -> Path:
     """codex home (``TOKENBOARD_CODEX_DIR`` overrides)."""
     return _env_path("TOKENBOARD_CODEX_DIR", Path.home() / ".codex")

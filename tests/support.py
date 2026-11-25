@@ -83,12 +83,14 @@ class TempEnvTestCase(unittest.TestCase):
         self.codex_sessions = self.codex_root / "sessions"
         self.codex_archived = self.codex_root / "archived_sessions"
         self.workbuddy_root = self.root / "workbuddy"
+        self.antigravity_root = self.root / "antigravity"
         for path in (
             self.pi_root,
             self.claude_root,
             self.codex_sessions,
             self.codex_archived,
             self.workbuddy_root,
+            self.antigravity_root,
         ):
             path.mkdir(parents=True, exist_ok=True)
         self.db_path = self.root / "usage.db"
@@ -102,6 +104,7 @@ class TempEnvTestCase(unittest.TestCase):
             "TOKENBOARD_CLAUDE_DIR": str(self.claude_root),
             "TOKENBOARD_CODEX_DIR": str(self.codex_root),
             "TOKENBOARD_WORKBUDDY_DIR": str(self.workbuddy_root),
+            "TOKENBOARD_ANTIGRAVITY_DIR": str(self.antigravity_root),
             "TOKENBOARD_ALIASES": str(self.aliases_file),
             "TOKENBOARD_DEVICE": "testhost",
         }

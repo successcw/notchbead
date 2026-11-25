@@ -2,12 +2,12 @@
 
 Local web service that keeps a long-term history of AI coding-agent token usage
 on this Mac and shows daily trends. Phase 1 sources: **pi**, **claude-code**, **codex**,
-**workbuddy**.
+**workbuddy**; later **antigravity** (Google Antigravity CLI).
 
 Hard rules
 - Python 3.13 **standard library only** (sqlite3, http.server, json, subprocess…). No pip installs.
 - Read-only access to agent logs. Never modify or delete anything under `~/.pi`, `~/.claude`,
-  `~/.codex`, `~/.workbuddy`.
+  `~/.codex`, `~/.workbuddy`, `~/.gemini`.
 - Server binds to `127.0.0.1` only. Default port `8787`.
 - Raw logs get deleted by the tools over time; the DB is the long-term record.
   Ingest must be idempotent: re-ingesting the same file never double-counts.
@@ -45,6 +45,8 @@ scripts/             install.sh / uninstall.sh (launchd)
     the history). Decompress `.zst` with `zstd -dc` via subprocess.
   - workbuddy: `~/.workbuddy/projects` (recursive `*.jsonl`; any path with a `tool-results`
     directory component is tool output and is skipped).
+  - antigravity: `~/.gemini/antigravity-cli/conversations/*.db` (override
+    `TOKENBOARD_ANTIGRAVITY_DIR`, which names `antigravity-cli`), plus each one's `-wal`.
 - Device: short hostname (`socket.gethostname().split('.')[0]`), override `TOKENBOARD_DEVICE`.
 - Model aliases: `tokenboard/model_aliases.json`, override with env `TOKENBOARD_ALIASES`
   (see *Model aliases* below).
@@ -54,7 +56,7 @@ scripts/             install.sh / uninstall.sh (launchd)
 ```sql
 CREATE TABLE IF NOT EXISTS usage_events (
   id          TEXT PRIMARY KEY,     -- "<source>:<dedupe key>"
-  source      TEXT NOT NULL,        -- 'pi' | 'claude-code' | 'codex' | 'workbuddy'
+  source      TEXT NOT NULL,        -- 'pi' | 'claude-code' | 'codex' | 'workbuddy' | 'antigravity'
   ts          TEXT NOT NULL,        -- UTC ISO-8601, e.g. 2026-11-01T02:19:49.838Z
   provider    TEXT,                 -- actual upstream: deepseek, ollama-cloud, anthropic, openai…
   model_raw   TEXT,                 -- model string exactly as logged
@@ -154,6 +156,26 @@ directory component, skip lines that are not valid JSON or not a dict.
 - Dedupe key: `"<messageId>:<prompt_tokens>:<completion_tokens>"`. The same `messageId` can cover
   two separate calls with different usage - both count; an identical copy collapses.
   Without a `messageId`, use `sha1(<line>)[:16]`.
+
+### antigravity (`~/.gemini/antigravity-cli/conversations/*.db`)
+
+One SQLite database per conversation (file stem = conversation id). Never opened in place: the
+`.db` and its `-wal` (if any) are copied to a temporary folder and read there. A `-wal` is also
+listed as a file of its own, so changes that have not reached the main file are noticed; parsing
+it parses its database.
+- Usage rows: `gen_metadata.data`, a protobuf without a published schema. Field 1 is the call:
+  - `1.4` usage: `.2` = input (uncached), `.3` = output (includes thinking), `.4` = cache_write,
+    `.5` = cache_read, `.9` = reasoning (thinking; `.10` is the visible reply, `.9 + .10 = .3`).
+  - `1.19` = model_raw (e.g. `gemini-4-neon`); `1.20` repeated `{1: key, 2: value}` labels,
+    of which `request_id` and `last_step_index` are used.
+  - A blob without `1.4` or that fails to decode is skipped.
+- ts = creation time of step `last_step_index + 1` (`steps.metadata.1.1`, epoch seconds), else of
+  step `last_step_index`, else the newest step time in the file, else the file's mtime.
+- id = `antigravity:<request_id>`, else `antigravity:<conversation id>:<gen_metadata.idx>`.
+- provider = `google`, cost_log = NULL, session_id = conversation id.
+- project = first `file://` URI in `conversation_summaries.workspace_uris` for the conversation
+  (`~/.gemini/antigravity-cli/conversation_summaries.db`), else NULL.
+- Checked against an independent recount (a generic protobuf walker reading with `immutable=1`).
 
 ## Metrics (shared by CLI and API)
 

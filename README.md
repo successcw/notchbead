@@ -14,7 +14,7 @@ A keeper for your AI coding agents that lives in the Mac notch, plus a local tok
 - **Today's usage, always visible**: the right side of the notch always shows today's tokens (such as `2.01亿`;
   亿 = 100 million).
 - **Usage dashboard (tokenboard)**: collects the usage that **pi**, **claude-code**, **codex** (including the
-  ChatGPT desktop app) and **workbuddy** write to their local logs into SQLite, and charts it by day, agent,
+  ChatGPT desktop app), **workbuddy** and the **Google Antigravity CLI** (`agy`) write to their local logs into SQLite, and charts it by day, agent,
   model and project, with cost.
 - **Everything stays on your Mac**: logs are read-only, the server listens on `127.0.0.1` only, nothing is
   uploaded. MIT licensed.
@@ -50,8 +50,9 @@ Logs are read-only; tokenboard never changes or deletes them:
 | claude-code | `~/.claude/projects/**/*.jsonl` | One API response is written as several lines (one per content block), de-duplicated by `message.id + requestId`; `<synthetic>` messages are skipped |
 | codex | `~/.codex/sessions/**/*.jsonl[.zst]`, `~/.codex/archived_sessions/**/*.jsonl[.zst]` | Prefers `token_usage_record` (de-duplicated by `response_id`); falls back to `token_count` only for old files without it; `.zst` is read through `zstd -dc`. The ChatGPT desktop app writes here too, so its usage counts under codex |
 | workbuddy | `~/.workbuddy/projects/**/*.jsonl` | Any line with `providerData.rawUsage` counts; `prompt_tokens` includes cache reads and writes, which are subtracted first; de-duplicated by `messageId + prompt/completion tokens` (two different calls with the same `messageId` both count); `tool-results/` is skipped |
+| antigravity | `~/.gemini/antigravity-cli/conversations/*.db` | One SQLite database per conversation; each model call's usage is read from `gen_metadata` (protobuf, decoded without a schema), de-duplicated by `request_id`. Databases are copied to a temporary folder and read there, never opened in place. Conversations the CLI deletes (such as one-off image generations) can't be counted |
 
-Paths can be overridden with `TOKENBOARD_PI_DIR`, `TOKENBOARD_CLAUDE_DIR`, `TOKENBOARD_CODEX_DIR`,
+Paths can be overridden with `TOKENBOARD_PI_DIR`, `TOKENBOARD_CLAUDE_DIR`, `TOKENBOARD_CODEX_DIR`, `TOKENBOARD_ANTIGRAVITY_DIR`,
 `TOKENBOARD_WORKBUDDY_DIR`, `TOKENBOARD_DB`, `TOKENBOARD_DEVICE` and `TOKENBOARD_ALIASES`.
 
 ## Why the service has to keep running

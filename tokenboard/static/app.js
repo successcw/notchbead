@@ -22,7 +22,8 @@
     pi: "#B08F45",
     "claude-code": "#C2714F",
     codex: "#7468CC",
-    workbuddy: "#2E9E76"
+    workbuddy: "#2E9E76",
+    antigravity: "#3186FF"
   };
   // Vendored brand marks (static/logos/, see its README for sources/licences).
   // Used for the Coding Agent tab only; other tabs keep the plain dot.
@@ -30,7 +31,8 @@
     pi: "/static/logos/pi.svg",
     "claude-code": "/static/logos/claude-code.svg",
     codex: "/static/logos/codex.svg",
-    workbuddy: "/static/logos/workbuddy.svg"
+    workbuddy: "/static/logos/workbuddy.svg",
+    antigravity: "/static/logos/antigravity.svg"
   };
   var PALETTE = [
     "#7468CC", "#B08F45", "#2E9E76", "#c58af9",

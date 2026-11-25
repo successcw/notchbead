@@ -220,7 +220,7 @@ class WorkbuddyUnitTests(unittest.TestCase):
     def test_registered_in_source_order(self):
         self.assertEqual(
             [source.NAME for source in SOURCES],
-            ["pi", "claude-code", "codex", "workbuddy"],
+            ["pi", "claude-code", "codex", "workbuddy", "antigravity"],
         )
 
 

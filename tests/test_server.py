@@ -192,7 +192,7 @@ class MetaAndStaticTests(ServerTestCase):
 
     def test_logos_are_served_as_svg(self):
         # The Coding Agent tab loads /static/logos/<source>.svg at runtime.
-        for name in ("pi.svg", "claude-code.svg", "codex.svg", "workbuddy.svg"):
+        for name in ("pi.svg", "claude-code.svg", "codex.svg", "workbuddy.svg", "antigravity.svg"):
             with urllib.request.urlopen(
                 f"{self.base}/static/logos/{name}", timeout=10
             ) as response:
@@ -204,7 +204,7 @@ class MetaAndStaticTests(ServerTestCase):
                 self.assertIn(b"<svg", body, name)
         # every logo file referenced by the UI really exists
         js = (server_mod.STATIC_DIR / "app.js").read_text(encoding="utf-8")
-        for name in ("pi.svg", "claude-code.svg", "codex.svg", "workbuddy.svg"):
+        for name in ("pi.svg", "claude-code.svg", "codex.svg", "workbuddy.svg", "antigravity.svg"):
             self.assertIn(f"/static/logos/{name}", js)
 
     def test_logo_traversal_to_an_existing_file_is_forbidden(self):

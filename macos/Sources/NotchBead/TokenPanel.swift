@@ -16,6 +16,7 @@ struct TokenPanel: View {
         "claude-code": Color(hex: 0xC2714F),
         "codex": Color(hex: 0x7468CC),
         "workbuddy": Color(hex: 0x2E9E76),
+        "antigravity": Color(hex: 0x3186FF),
     ]
     private static let palette: [Color] = [0x7468CC, 0xB08F45, 0x2E9E76, 0xC58AF9, 0xF97583, 0x63D3D8].map { Color(hex: $0) }
 
