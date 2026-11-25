@@ -272,6 +272,9 @@ final class AttentionStore {
             Task.detached(priority: .userInitiated) { OrcaAttention.open(paneKey: paneKey) }
             // Going there counts as seeing it; Orca's unread mark clears by itself, a watched finish doesn't.
             dismiss(item)
+        case .orcaBot(let name):
+            Task.detached(priority: .userInitiated) { OrcaAttention.openBot(named: name) }
+            dismiss(item)
         case .app(let bundleID):
             activate(bundleID: bundleID)
             // WorkBuddy and ChatGPT can't tell NotchBead when you've looked, so going there counts as handling it.

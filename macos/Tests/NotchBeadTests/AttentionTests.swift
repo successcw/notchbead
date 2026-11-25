@@ -69,6 +69,75 @@ struct OrcaAttentionTests {
         #expect(OrcaAttention.terminalHandle(in: list, tabID: "t9", leafID: "l2") == nil)
     }
 
+    // MARK: bots
+
+    static let member = "structured-agent-session-bot-group-member-g1:leaf"
+    static func botHome(unread: Bool, agents: String) -> String {
+        #"{"worktreeId":"folder:b1","repo":"Bots","path":"/Users/me/.orca/bots/helper","bot":"Helper","botHome":true,"isArchived":false,"isActive":false,"unread":\#(unread),"agents":[\#(agents)]}"#
+    }
+
+    @Test func aGroupMemberFinishingIsNotForYou() {
+        let tree = O.decode(Self.response([Self.botHome(unread: false, agents: Self.claude("working", pane: Self.member))]))
+        let done = O.decode(Self.response([Self.botHome(unread: false, agents: Self.claude("done", pane: Self.member, at: 2000))]))
+        var m = O.step(O.Memory(), worktrees: tree, orcaIsFrontmost: false)
+        m = O.step(m, worktrees: done, orcaIsFrontmost: false)
+        #expect(m.items.isEmpty)
+        // Nor does the Home's unread mark it left behind show.
+        let data = Self.response([Self.botHome(unread: true, agents: Self.claude("done", pane: "s:home", at: 10) + "," + Self.claude("done", pane: Self.member, at: 2000))])
+        #expect(OrcaAttention.parse(data, orcaIsFrontmost: false).isEmpty)
+    }
+
+    @Test func aGroupMemberWaitingOnYouShowsAndOpensItsBot() {
+        let data = Self.response([Self.botHome(unread: false, agents: Self.claude("waiting", pane: Self.member))])
+        let items = OrcaAttention.parse(data, orcaIsFrontmost: false)
+        #expect(items.map(\.kind) == [.waiting])
+        #expect(items.first?.target == .orcaBot(name: "Helper"))
+    }
+
+    /// A member starting a turn while you type elsewhere in Orca must not count as where you are:
+    /// your own pane's finish would show while you look at it, and the member's wait would hide.
+    @Test func aGroupMemberStartingIsNotWhereYouAre() {
+        let mine = Self.claude("working", pane: "t:1")
+        var m = O.step(O.Memory(), worktrees: Self.trees(mine), orcaIsFrontmost: true)
+        m = O.step(m, worktrees: Self.trees(Self.claude("done", pane: "t:1")), orcaIsFrontmost: true)
+        m = O.step(m, worktrees: Self.trees(mine), orcaIsFrontmost: true)
+        let withMember = O.decode(Self.response([
+            Self.worktree(active: false, unread: false, agents: mine),
+            Self.botHome(unread: false, agents: Self.claude("working", pane: Self.member)),
+        ]))
+        m = O.step(m, worktrees: withMember, orcaIsFrontmost: true)
+        #expect(m.focusedPane == "t:1")
+        let waiting = Self.response([Self.botHome(unread: false, agents: Self.claude("waiting", pane: Self.member))])
+        #expect(OrcaAttention.parse(waiting, orcaIsFrontmost: true, focusedPane: m.focusedPane).count == 1)
+    }
+
+    @Test func aGroupMemberIsKnownByItsSessionID() {
+        let byID = #"{"paneKey":"x:1","orcaSessionId":"bot-group-member-g2","state":"done","agentType":"claude"}"#
+        let agent = O.decode(Self.response([Self.botHome(unread: false, agents: byID)]))[0].agents![0]
+        #expect(agent.isGroupMember)
+    }
+
+    @Test func anEmptyBotNameKeepsThePane() {
+        let data = Self.response([#"{"worktreeId":"w","bot":"","isActive":false,"unread":false,"agents":[\#(Self.claude("waiting", pane: "p:1"))]}"#])
+        #expect(OrcaAttention.parse(data, orcaIsFrontmost: false).first?.target == .orcaPane(paneKey: "p:1"))
+    }
+
+    @Test func aBotRepliesToYouAndOpensItsBot() {
+        let tree = O.decode(Self.response([Self.botHome(unread: false, agents: Self.claude("working", pane: "s:home"))]))
+        let done = O.decode(Self.response([Self.botHome(unread: false, agents: Self.claude("done", pane: "s:home", at: 2000))]))
+        var m = O.step(O.Memory(), worktrees: tree, orcaIsFrontmost: false)
+        m = O.step(m, worktrees: done, orcaIsFrontmost: false)
+        #expect(m.items["s:home|claude"]?.target == .orcaBot(name: "Helper"))
+    }
+
+    @Test func findsABotsID() {
+        let list = Data(#"{"result":{"bots":[{"id":"b-1","name":"Helper"},{"id":"bad id/..","name":"Odd"},{"id":"b-2\n","name":"Newline"}]}}"#.utf8)
+        #expect(OrcaAttention.botID(named: "Helper", in: list) == "b-1")
+        #expect(OrcaAttention.botID(named: "Odd", in: list) == nil)
+        #expect(OrcaAttention.botID(named: "Newline", in: list) == nil)
+        #expect(OrcaAttention.botID(named: "Missing", in: list) == nil)
+    }
+
     @Test func badOutputMeansNothing() {
         #expect(OrcaAttention.parse(Data("not json".utf8), orcaIsFrontmost: false).isEmpty)
     }

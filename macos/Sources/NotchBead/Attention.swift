@@ -48,6 +48,8 @@ struct AttentionItem: Identifiable, Equatable, Sendable {
 
     enum Target: Equatable, Sendable {
         case orcaPane(paneKey: String)
+        /// A chat in one of Orca's bots: it opens on the bot's Home, by the bot's name.
+        case orcaBot(name: String)
         case app(bundleID: String)
     }
 }
@@ -107,6 +109,8 @@ enum OrcaAttention {
         var isActive: Bool?
         var unread: Bool?
         var agents: [Agent]?
+        /// Set on a bot's Home workspace: the bot's name.
+        var bot: String?
     }
 
     /// Only names and states are decoded; prompts, tool input and replies are left alone.
@@ -124,6 +128,7 @@ enum OrcaAttention {
         var taskTitle: String?
         var stateStartedAt: Double?
         var interrupted: Bool?
+        var orcaSessionId: String?
 
         struct MainState: Decodable, Sendable { var state: String?; var stateStartedAt: Double? }
 
@@ -131,6 +136,11 @@ enum OrcaAttention {
         /// When it reached its current state, by the main conversation when there is one.
         var finishedAt: Double { mainAgent?.stateStartedAt ?? stateStartedAt ?? 0 }
         var isYours: Bool { parentPaneKey?.isEmpty ?? true }
+        /// A bot answering in a bot group. The group's talk is between the bots; a member's turn
+        /// ending is no news for you, only one that waits on you or fails is.
+        var isGroupMember: Bool {
+            (orcaSessionId ?? "").hasPrefix("bot-group-member-") || paneKey.hasPrefix("structured-agent-session-bot-group-member-")
+        }
         var key: String { "\(paneKey)|\(agentType ?? "")" }
     }
 
@@ -144,6 +154,7 @@ enum OrcaAttention {
             let workspaceOnScreen = orcaIsFrontmost && worktree.isActive == true
             let project = projectName(worktree)
             let agents = (worktree.agents ?? []).filter(\.isYours)
+            let bot = worktree.bot
             var flagged = false
             for agent in agents {
                 let looking = orcaIsFrontmost && (focusedPane.map { $0 == agent.paneKey } ?? workspaceOnScreen)
@@ -155,14 +166,17 @@ enum OrcaAttention {
                 default: continue
                 }
                 flagged = true
-                items.append(item(for: agent, kind: kind, project: project))
+                items.append(item(for: agent, kind: kind, project: project, bot: bot))
             }
             // Unread is per workspace; name it after the agent that finished last. By the main
             // conversation's time, like the item's id: Claude's top-level time can be hours old, which
             // pinned this on an earlier finish in another pane, so one reply showed as two.
+            // A bot's Home goes unread when its group members talk too; when the newest finish there
+            // is a group member's, the mark is theirs, not a reply to you.
             if worktree.unread == true, !flagged, !workspaceOnScreen,
-               let latest = agents.filter({ $0.current == "done" }).max(by: { $0.finishedAt < $1.finishedAt }) {
-                items.append(item(for: latest, kind: .finished, project: project))
+               let latest = agents.filter({ $0.current == "done" }).max(by: { $0.finishedAt < $1.finishedAt }),
+               !latest.isGroupMember {
+                items.append(item(for: latest, kind: .finished, project: project, bot: bot))
             }
         }
         return items
@@ -197,10 +211,11 @@ enum OrcaAttention {
                 guard let known = memory.states else { continue }
                 let before = known[agent.key]
                 if state == "working" {
-                    if before != "working" { next.started[agent.paneKey] = now }
+                    // A group member starts on the bots' say, not yours, so it isn't where you're typing.
+                    if before != "working", !agent.isGroupMember { next.started[agent.paneKey] = now }
                     next.items[agent.key] = nil
-                } else if state == "done", before == "working" {
-                    next.items[agent.key] = item(for: agent, kind: .finished, project: projectName(worktree))
+                } else if state == "done", before == "working", !agent.isGroupMember {
+                    next.items[agent.key] = item(for: agent, kind: .finished, project: projectName(worktree), bot: worktree.bot)
                 }
             }
         }
@@ -211,7 +226,7 @@ enum OrcaAttention {
         return next
     }
 
-    private static func item(for agent: Agent, kind: AttentionItem.Kind, project: String?) -> AttentionItem {
+    private static func item(for agent: Agent, kind: AttentionItem.Kind, project: String?, bot: String? = nil) -> AttentionItem {
         // The main conversation's own start time: Claude's top-level one can stay put for hours, which
         // gave every finish in that pane the same id, so later ones never chimed.
         let started = agent.finishedAt
@@ -226,7 +241,8 @@ enum OrcaAttention {
             project: project,
             agent: agent.agentType,
             since: Date(timeIntervalSince1970: started / 1000),
-            target: .orcaPane(paneKey: agent.paneKey)
+            // A bot's chats aren't terminals, so `terminal switch` can't reach them; the bot's Home can.
+            target: bot.flatMap { $0.isEmpty ? nil : .orcaBot(name: $0) } ?? .orcaPane(paneKey: agent.paneKey)
         )
     }
 
@@ -248,6 +264,33 @@ enum OrcaAttention {
         waitUntilFocused()
         let switched = Shell.run(cli, ["terminal", "switch", "--terminal", handle])
         Task { @MainActor in FocusLog.note("orca terminal switch exit=\(switched.status)") }
+    }
+
+    /// Opens a bot's Home with Orca's own link, `orca://bot/<id>`; the id comes from `orca bot list`.
+    static func openBot(named name: String) {
+        Task { @MainActor in activate(bundleID: bundleID) }
+        let list = Shell.run(cli, ["bot", "list", "--json"])
+        guard list.status == 0, let id = botID(named: name, in: Data(list.output.utf8)),
+              let url = URL(string: "orca://bot/\(id)") else { return }
+        Task { @MainActor in
+            // Handed to Orca itself, whatever else claims orca:// links.
+            guard let orca = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) else { return }
+            NSWorkspace.shared.open([url], withApplicationAt: orca, configuration: NSWorkspace.OpenConfiguration())
+            FocusLog.note("orca bot link opened")
+        }
+    }
+
+    static func botID(named name: String, in data: Data) -> String? {
+        struct List: Decodable {
+            struct Result: Decodable { var bots: [Bot] }
+            struct Bot: Decodable { var id: String; var name: String }
+            var result: Result
+        }
+        let bots = (try? JSONDecoder().decode(List.self, from: data))?.result.bots ?? []
+        // Bot ids are safe in a URL path; anything else is not an id.
+        let id = bots.first { $0.name == name }?.id
+        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+        return id.flatMap { (1...128).contains($0.count) && $0.allSatisfy(allowed.contains) ? $0 : nil }
     }
 
     /// Waits, up to 2 seconds, until Orca is the active app, plus a moment for its window to take
