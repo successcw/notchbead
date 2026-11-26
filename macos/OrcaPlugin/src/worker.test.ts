@@ -1,7 +1,7 @@
 // Runs the worker as Orca would, recording what it tells NotchBead instead of telling it.
-import { assert, mountWorker, test } from 'orca/testing'
+import { assert, mockHost, mountWorker, test } from 'orca/testing'
 import type { OrcaWorkerApi } from 'orca/worker'
-import { bridge } from './worker'
+import { bridge, OPEN_WORKSPACE, openWorkspace } from './worker'
 
 async function mount() {
   const said: string[] = []
@@ -51,5 +51,31 @@ test('tells NotchBead when the focused workspace changes, not when its terminals
   await worker.emit('workspace.changed', context('beta'))
   await worker.emit('workspace.changed', { context: null })
   assert.equal(changes(), before + 2)
+  await worker.deactivate()
+})
+
+test('opens the workspace at the path NotchBead names, and nothing else', async () => {
+  const host = mockHost({
+    results: {
+      'workspace.list': {
+        workspaces: [
+          { id: 'folder:room', kind: 'folder', name: 'Team', path: '/Users/me/bots/group-team', branch: null, hostId: null },
+          { id: 'w2', kind: 'worktree', name: 'main', path: '/Users/me/Dev/app', branch: 'main', hostId: 'local' }
+        ],
+        truncated: false
+      },
+      'workspace.open': { opened: true }
+    }
+  })
+  const worker = await mountWorker(
+    { default: (orca: OrcaWorkerApi) => orca.panels.handle(OPEN_WORKSPACE, (input) => openWorkspace(orca, input)) },
+    { host }
+  )
+  assert.deepEqual(await worker.request(OPEN_WORKSPACE, { path: '/Users/me/bots/group-team' }), { opened: true })
+  assert.deepEqual(host.callsOf('workspace.open'), [{ workspaceId: 'folder:room' }])
+  assert.deepEqual(await worker.request(OPEN_WORKSPACE, { path: '/nowhere' }), { opened: false })
+  assert.deepEqual(await worker.request(OPEN_WORKSPACE, null), { opened: false })
+  assert.equal(host.callsOf('workspace.open').length, 1)
+  assert.deepEqual(host.refusals, [])
   await worker.deactivate()
 })

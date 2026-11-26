@@ -40,6 +40,8 @@ NotchBead connects to nothing but tokenboard on this Mac, and writes nothing but
 
 Each look at Orca starts the Orca CLI, a whole Electron process: most of a second of CPU, every 3 seconds. The small Orca plugin in `OrcaPlugin/` tells NotchBead when to look instead. On each agent status change, and each move to another Orca workspace, it posts the Darwin notification `com.notchbead.orca.changed`, and it touches `~/Library/Application Support/NotchBead/orca-bridge-seen`. While that file is less than 12 hours old, NotchBead reads Orca when told to, when you switch apps or desktops, and every 30 seconds in case something was missed. Nothing about your agents leaves Orca through the plugin; NotchBead still asks Orca itself.
 
+The plugin also opens a bot group's room when you click a question a bot asked you there (NotchBead calls it with `orca plugin dev request`, which starts the worker if needed; the Orca CLI can't open folder workspaces). That is what its `workspace:write` permission is for. Without the plugin, such a click opens the bot's Home instead.
+
 ```bash
 orca plugin dev load ./OrcaPlugin            # prints what it asks for and a fingerprint
 orca plugin dev load ./OrcaPlugin --approve <fingerprint>

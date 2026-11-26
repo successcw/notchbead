@@ -280,6 +280,9 @@ final class AttentionStore {
         case .orcaBot(let name):
             Task.detached(priority: .userInitiated) { OrcaAttention.openBot(named: name) }
             dismiss(item)
+        case .orcaRoom(let path, let bot):
+            Task.detached(priority: .userInitiated) { OrcaAttention.openRoom(path: path, bot: bot) }
+            dismiss(item)
         case .app(let bundleID):
             activate(bundleID: bundleID)
             // WorkBuddy and ChatGPT can't tell NotchBead when you've looked, so going there counts as handling it.

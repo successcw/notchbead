@@ -8,6 +8,10 @@ workspace count, not terminals opening, closing or being renamed). On each it po
 notification `com.notchbead.orca.changed` with `/usr/bin/notifyutil` and touches
 `~/Library/Application Support/NotchBead/orca-bridge-seen`. It sends nothing about the agents.
 
+It also answers the `open-workspace` request (`{"path": "<folder>"}`), which NotchBead sends with
+`orca plugin dev request` to show a bot group's room: it finds the workspace at that path with
+`workspace.list` and shows it with `workspace.open` (`workspace:write`).
+
 ```sh
 orca plugin validate .
 orca plugin test .

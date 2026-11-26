@@ -156,6 +156,19 @@ struct OrcaAttentionTests {
         #expect(items.first?.target == .orcaBot(name: "Helper"))
     }
 
+    @Test func aQuestionAskedInAGroupOpensItsRoom() {
+        let room = O.decode(Self.response([#"{"worktreeId":"folder:g","displayName":"Team","path":"/Users/me/bots/group-team","isActive":false,"agents":[]}"#]))
+        let cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        let items = OrcaBotAsks.items(cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: false)
+        #expect(items.first?.target == .orcaRoom(path: "/Users/me/bots/group-team", bot: "Helper"))
+    }
+
+    @Test func readsWhetherTheRoomOpened() {
+        #expect(OrcaAttention.roomOpened(Data(#"{"ok":true,"result":{"pluginKey":"k","name":"open-workspace","result":{"opened":true}}}"#.utf8)))
+        #expect(!OrcaAttention.roomOpened(Data(#"{"ok":true,"result":{"pluginKey":"k","name":"open-workspace","result":{"opened":false}}}"#.utf8)))
+        #expect(!OrcaAttention.roomOpened(Data(#"{"ok":false,"error":{"code":"plugin_request_failed"}}"#.utf8)))
+    }
+
     @Test func aBotIsReadAgainOnlyWhenItsChatsChange() {
         var reads = 0
         let now = Date(timeIntervalSince1970: 1_000_000)

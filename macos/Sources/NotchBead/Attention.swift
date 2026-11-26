@@ -50,6 +50,9 @@ struct AttentionItem: Identifiable, Equatable, Sendable {
         case orcaPane(paneKey: String)
         /// A chat in one of Orca's bots: it opens on the bot's Home, by the bot's name.
         case orcaBot(name: String)
+        /// A bot group's room: a folder workspace, opened through the bridge plugin; the bot's Home
+        /// when that can't be done.
+        case orcaRoom(path: String, bot: String)
         case app(bundleID: String)
     }
 }
@@ -280,6 +283,31 @@ enum OrcaAttention {
         }
     }
 
+    static let bridgePlugin = "local.notchbead-bridge"
+
+    /// Shows a bot group's room through the bridge plugin (the CLI can't open folder workspaces);
+    /// the bot's Home when the plugin isn't there or can't find the room.
+    static func openRoom(path: String, bot: String) {
+        Task { @MainActor in activate(bundleID: bundleID) }
+        guard let data = try? JSONSerialization.data(withJSONObject: ["path": path]),
+              let json = String(data: data, encoding: .utf8) else { return openBot(named: bot) }
+        let result = Shell.run(cli, ["plugin", "dev", "request", bridgePlugin, "open-workspace",
+                                     "--data", json, "--timeout-ms", "5000", "--json"], timeout: 10)
+        let opened = result.status == 0 && roomOpened(Data(result.output.utf8))
+        Task { @MainActor in FocusLog.note("orca room opened=\(opened)") }
+        if !opened { openBot(named: bot) }
+    }
+
+    static func roomOpened(_ data: Data) -> Bool {
+        struct Reply: Decodable {
+            struct Result: Decodable { struct Inner: Decodable { var opened: Bool? }; var result: Inner? }
+            var ok: Bool?
+            var result: Result?
+        }
+        let reply = try? JSONDecoder().decode(Reply.self, from: data)
+        return reply?.ok != false && reply?.result?.result?.opened == true
+    }
+
     static func botID(named name: String, in data: Data) -> String? {
         struct List: Decodable {
             struct Result: Decodable { var bots: [Bot] }
@@ -400,16 +428,25 @@ enum OrcaBotAsks {
         }
     }
 
-    /// The questions to show: all of them, unless Orca is in front on that bot's Home or the room it asked in.
+    /// The questions to show: all of them, unless Orca is in front on that bot's Home or the room it
+    /// asked in. One asked in a group's room takes you to that room.
     static func items(_ cache: Cache, worktrees: [OrcaAttention.Worktree], orcaIsFrontmost: Bool) -> [AttentionItem] {
         let onScreen = orcaIsFrontmost
             ? Set(worktrees.filter { $0.isActive == true }.flatMap { [$0.bot, $0.displayName].compactMap { $0 } })
             : []
+        // A group's room is a folder workspace of its own, named after the group, with no bot of its own.
+        var rooms: [String: String] = [:]
+        for worktree in worktrees where (worktree.bot ?? "").isEmpty {
+            if let name = worktree.displayName, let path = worktree.path, !path.isEmpty, rooms[name] == nil { rooms[name] = path }
+        }
         return cache.asks.sorted { $0.key < $1.key }.flatMap { bot, asks in
-            asks.filter { ask in
-                guard !onScreen.contains(bot) else { return false }
-                let room = ask.project?.components(separatedBy: " · ").last
-                return room.map { !onScreen.contains($0) } ?? true
+            asks.compactMap { ask -> AttentionItem? in
+                guard !onScreen.contains(bot) else { return nil }
+                let room = ask.project.flatMap { $0.contains(" · ") ? $0.components(separatedBy: " · ").last : nil }
+                if let room, onScreen.contains(room) { return nil }
+                var ask = ask
+                if let room, let path = rooms[room] { ask.target = .orcaRoom(path: path, bot: bot) }
+                return ask
             }
         }
     }

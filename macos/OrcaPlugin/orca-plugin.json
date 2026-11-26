@@ -3,7 +3,7 @@
   "id": "notchbead-bridge",
   "name": "NotchBead bridge",
   "version": "0.1.0",
-  "description": "Tells NotchBead the moment an agent's status or the focused workspace changes, so NotchBead doesn't have to poll Orca.",
+  "description": "Tells NotchBead the moment an agent's status or the focused workspace changes, so NotchBead doesn't have to poll Orca, and opens a workspace (such as a bot group's room) when NotchBead asks.",
   "engines": {
     "orca": ">=1.4.248"
   },
@@ -26,6 +26,9 @@
     },
     {
       "kind": "workspace:read"
+    },
+    {
+      "kind": "workspace:write"
     }
   ]
 }
