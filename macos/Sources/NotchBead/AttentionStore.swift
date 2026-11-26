@@ -15,6 +15,7 @@ final class AttentionStore {
     @ObservationIgnored private var workBuddy = WorkBuddyAttention.Memory()
     @ObservationIgnored private var chatGPT = ChatGPTAttention.Memory()
     @ObservationIgnored private var chatGPTCache: ChatGPTAttention.Cache = [:]
+    @ObservationIgnored private var botAsks = OrcaBotAsks.Cache()
     /// The last good read of each source, used when a read fails.
     @ObservationIgnored private var lastOrca = OrcaAttention.Status()
     @ObservationIgnored private var lastSessions: [WorkBuddyAttention.Session] = []
@@ -146,15 +147,18 @@ final class AttentionStore {
         let cache = chatGPTCache
         let orcaInFront = front == OrcaAttention.bundleID
         let focusedPane = orca.focusedPane
+        let asksCache = botAsks
         let readOrca = shouldReadOrca(now: .now)
         if readOrca {
             // Cleared before reading, so a change that arrives during the read marks it again.
             orcaDirty = false
             orcaReadAt = .now
         }
-        let (orcaStatus, sessions, threads, chatTurns, recentChats) = await Task.detached(priority: .utility) {
-            (readOrca ? OrcaAttention.scan(orcaIsFrontmost: orcaInFront, focusedPane: focusedPane) : nil, WorkBuddyAttention.sessions(),
-             ChatGPTAttention.scan(cache: cache), ChatGPTChats.activeTurns(), ChatGPTChats.recentChats())
+        let (orcaStatus, asks, sessions, threads, chatTurns, recentChats) = await Task.detached(priority: .utility) {
+            let status = readOrca ? OrcaAttention.scan(orcaIsFrontmost: orcaInFront, focusedPane: focusedPane) : nil
+            let asks = status.map { OrcaBotAsks.read(asksCache, worktrees: $0.worktrees, list: OrcaBotAsks.list(bot:)) }
+            return (status, asks, WorkBuddyAttention.sessions(),
+                    ChatGPTAttention.scan(cache: cache), ChatGPTChats.activeTurns(), ChatGPTChats.recentChats())
         }.value
         // A source that couldn't be read this time (nil) keeps what it had: reading nothing would look
         // like everything went away, and the next good read would then look like everything was new.
@@ -163,7 +167,8 @@ final class AttentionStore {
             lastOrca = orcaStatus
             orca = OrcaAttention.step(orca, worktrees: orcaStatus.worktrees, orcaIsFrontmost: orcaInFront)
         }
-        var orcaItems = lastOrca.items
+        if let asks { botAsks = asks }
+        var orcaItems = lastOrca.items + OrcaBotAsks.items(botAsks, worktrees: lastOrca.worktrees, orcaIsFrontmost: orcaInFront)
         for item in orca.items.values where !orcaItems.contains(where: { $0.id == item.id }) { orcaItems.append(item) }
         if let sessions {
             lastSessions = sessions

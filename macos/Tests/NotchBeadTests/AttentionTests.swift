@@ -138,6 +138,53 @@ struct OrcaAttentionTests {
         #expect(OrcaAttention.botID(named: "Missing", in: list) == nil)
     }
 
+    // MARK: bot questions
+
+    static let askJSON = Data(#"{"ok":true,"result":{"botId":"b1","items":[{"uid":"u1","title":"Check the build","status":"needs_you","updatedAt":2000,"chat":{"title":"Team"},"question":{"eventId":"e5","gist":"Ship it now?"}}]}}"#.utf8)
+    static let noAsks = Data(#"{"ok":true,"result":{"botId":"b1","items":[]}}"#.utf8)
+    static func homes(_ state: String, active: Bool = false) -> [O.Worktree] {
+        O.decode(Self.response([#"{"worktreeId":"folder:b1","bot":"Helper","displayName":"Helper","isActive":\#(active),"unread":false,"agents":[\#(Self.claude(state, pane: Self.member))]}"#]))
+    }
+
+    @Test func aBotQuestionShowsAndOpensTheBot() {
+        let cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        let items = OrcaBotAsks.items(cache, worktrees: Self.homes("done"), orcaIsFrontmost: false)
+        #expect(items.map(\.id) == ["orca-ask:u1:e5"])
+        #expect(items.first?.kind == .waiting)
+        #expect(items.first?.title == "Ship it now?")
+        #expect(items.first?.project == "Helper · Team")
+        #expect(items.first?.target == .orcaBot(name: "Helper"))
+    }
+
+    @Test func aBotIsReadAgainOnlyWhenItsChatsChange() {
+        var reads = 0
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        var cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("working"), now: now, list: { _ in reads += 1; return Self.noAsks })
+        cache = OrcaBotAsks.read(cache, worktrees: Self.homes("working"), now: now.addingTimeInterval(5), list: { _ in reads += 1; return Self.askJSON })
+        #expect(reads == 1)
+        cache = OrcaBotAsks.read(cache, worktrees: Self.homes("done"), now: now.addingTimeInterval(10), list: { _ in reads += 1; return Self.askJSON })
+        #expect(reads == 2)
+        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).count == 1)
+        // Answered in Orca while nothing else moved: the full read catches it.
+        cache = OrcaBotAsks.read(cache, worktrees: Self.homes("done"), now: now.addingTimeInterval(200), list: { _ in reads += 1; return Self.noAsks })
+        #expect(reads == 3)
+        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).isEmpty)
+    }
+
+    @Test func aFailedReadKeepsTheQuestions() {
+        var cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("working"), list: { _ in Self.askJSON })
+        cache = OrcaBotAsks.read(cache, worktrees: Self.homes("done"), list: { _ in nil })
+        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).count == 1)
+    }
+
+    @Test func aBotQuestionHidesWhileYouLookAtItsBotOrRoom() {
+        let cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done", active: true), orcaIsFrontmost: true).isEmpty)
+        let room = O.decode(Self.response([#"{"worktreeId":"folder:g","displayName":"Team","isActive":true,"agents":[]}"#]))
+        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: true).isEmpty)
+        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: false).count == 1)
+    }
+
     @Test func badOutputMeansNothing() {
         #expect(OrcaAttention.parse(Data("not json".utf8), orcaIsFrontmost: false).isEmpty)
     }

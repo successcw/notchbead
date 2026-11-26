@@ -316,6 +316,105 @@ enum OrcaAttention {
     }
 }
 
+// MARK: - Orca bots
+
+/// Questions Orca's bots put to you: an item of theirs in "Needs you" (Orca's own "asked you"
+/// notice). A group member asking doesn't change how its chat looks to `worktree ps`, so these are
+/// read from `orca bot item list`, one bot at a time, and only for bots whose chats changed.
+enum OrcaBotAsks {
+    struct Cache: Equatable, Sendable {
+        /// Per bot: its chats' states when last read, and the questions found then.
+        var seen: [String: String] = [:]
+        var asks: [String: [AttentionItem]] = [:]
+        var readAt: Date = .distantPast
+    }
+
+    /// Every bot is read again this often anyway, for questions answered or asked out of view.
+    static let fullReadInterval: TimeInterval = 120
+
+    /// What a bot's chats look like now; a bot asks only in a turn, which changes this.
+    static func signature(_ worktree: OrcaAttention.Worktree) -> String {
+        (worktree.agents ?? []).map { "\($0.paneKey)=\($0.current)@\(Int($0.finishedAt))" }.sorted().joined(separator: ",")
+    }
+
+    static func read(_ cache: Cache, worktrees: [OrcaAttention.Worktree], now: Date = .now,
+                     list: (String) -> Data?) -> Cache {
+        var next = cache
+        let full = now.timeIntervalSince(cache.readAt) >= fullReadInterval
+        if full { next.readAt = now }
+        var bots = Set<String>()
+        for worktree in worktrees {
+            guard let bot = worktree.bot, !bot.isEmpty else { continue }
+            bots.insert(bot)
+            let signature = signature(worktree)
+            guard full || cache.seen[bot] != signature else { continue }
+            // A bot that couldn't be read keeps what it had and is tried again next time.
+            guard let data = list(bot), let asks = parse(data, bot: bot) else { continue }
+            next.seen[bot] = signature
+            next.asks[bot] = asks
+        }
+        next.seen = next.seen.filter { bots.contains($0.key) }
+        next.asks = next.asks.filter { bots.contains($0.key) }
+        return next
+    }
+
+    static func list(bot: String) -> Data? {
+        let result = Shell.run(OrcaAttention.cli, ["bot", "item", "list", "--bot", bot, "--status", "needs_you", "--json"])
+        return result.status == 0 ? Data(result.output.utf8) : nil
+    }
+
+    struct Response: Decodable {
+        struct Result: Decodable { var items: [Item] }
+        struct Item: Decodable {
+            var uid: String
+            var title: String?
+            var status: String?
+            var updatedAt: Double?
+            var chat: Chat?
+            var question: Question?
+        }
+        struct Chat: Decodable { var title: String? }
+        struct Question: Decodable { var eventId: String?; var gist: String? }
+        var ok: Bool?
+        var result: Result
+    }
+
+    /// nil when the output isn't a list of items.
+    static func parse(_ data: Data, bot: String) -> [AttentionItem]? {
+        guard let response = try? JSONDecoder().decode(Response.self, from: data) else { return nil }
+        return response.result.items.filter { $0.status == nil || $0.status == "needs_you" }.map { item in
+            let gist = item.question?.gist?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let title = item.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let room = item.chat?.title?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return AttentionItem(
+                // A new question on the same item is news again.
+                id: "orca-ask:\(item.uid):\(item.question?.eventId ?? "")",
+                source: .orca,
+                kind: .waiting,
+                title: [gist, title].compactMap { $0 }.first { !$0.isEmpty } ?? bot,
+                project: [room, bot].compactMap { $0 }.first { !$0.isEmpty }.map { $0 == bot ? $0 : "\(bot) · \($0)" },
+                agent: nil,
+                since: Date(timeIntervalSince1970: (item.updatedAt ?? 0) / 1000),
+                target: .orcaBot(name: bot)
+            )
+        }
+    }
+
+    /// The questions to show: all of them, unless Orca is in front on that bot's Home or the room it asked in.
+    static func items(_ cache: Cache, worktrees: [OrcaAttention.Worktree], orcaIsFrontmost: Bool) -> [AttentionItem] {
+        let onScreen = orcaIsFrontmost
+            ? Set(worktrees.filter { $0.isActive == true }.flatMap { [$0.bot, $0.displayName].compactMap { $0 } })
+            : []
+        return cache.asks.sorted { $0.key < $1.key }.flatMap { bot, asks in
+            asks.filter { ask in
+                guard !onScreen.contains(bot) else { return false }
+                let room = ask.project?.components(separatedBy: " · ").last
+                return room.map { !onScreen.contains($0) } ?? true
+            }
+        }
+    }
+}
+
 // MARK: - WorkBuddy
 
 /// Reads WorkBuddy's local database, read-only. WorkBuddy doesn't record which sessions you've
