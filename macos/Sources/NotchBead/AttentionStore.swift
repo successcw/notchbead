@@ -56,6 +56,7 @@ final class AttentionStore {
     /// every 5 minutes and collections started from a browser. It's one local request.
     private static let tokenInterval: TimeInterval = 15
     private static let dismissedKey = "dismissed"
+    private static let seenAsksKey = "seenBotQuestions"
     private static let soundKey = "playsSound"
 
     /// A short chime when something new needs you. On unless turned off in the right-click menu.
@@ -65,6 +66,7 @@ final class AttentionStore {
 
     init() {
         dismissed = Set(UserDefaults.standard.stringArray(forKey: Self.dismissedKey) ?? [])
+        botAsks.seenAsks = Set(UserDefaults.standard.stringArray(forKey: Self.seenAsksKey) ?? [])
     }
 
     var visible: [AttentionItem] {
@@ -167,8 +169,14 @@ final class AttentionStore {
             lastOrca = orcaStatus
             orca = OrcaAttention.step(orca, worktrees: orcaStatus.worktrees, orcaIsFrontmost: orcaInFront)
         }
-        if let asks { botAsks = asks }
-        var orcaItems = lastOrca.items + OrcaBotAsks.items(botAsks, worktrees: lastOrca.worktrees, orcaIsFrontmost: orcaInFront)
+        if let asks {
+            // Seen while that read ran (a click, a look in Orca) still counts.
+            let seen = botAsks.seenAsks
+            botAsks = asks
+            botAsks.seenAsks.formUnion(seen.intersection(asks.asks.values.flatMap { $0.map(\.id) }))
+        }
+        var orcaItems = lastOrca.items + OrcaBotAsks.items(&botAsks, worktrees: lastOrca.worktrees, orcaIsFrontmost: orcaInFront)
+        saveSeenAsks()
         for item in orca.items.values where !orcaItems.contains(where: { $0.id == item.id }) { orcaItems.append(item) }
         if let sessions {
             lastSessions = sessions
@@ -290,7 +298,15 @@ final class AttentionStore {
         }
     }
 
+    /// Kept across restarts, so a question you've seen doesn't come back as new after one.
+    private func saveSeenAsks() {
+        let stored = Set(UserDefaults.standard.stringArray(forKey: Self.seenAsksKey) ?? [])
+        if stored != botAsks.seenAsks { UserDefaults.standard.set(Array(botAsks.seenAsks), forKey: Self.seenAsksKey) }
+    }
+
     func dismiss(_ item: AttentionItem) {
+        OrcaBotAsks.markSeen(item.id, in: &botAsks)
+        saveSeenAsks()
         if arrival?.id == item.id { clearArrival() }
         dismissed.insert(item.id)
         UserDefaults.standard.set(Array(dismissed), forKey: Self.dismissedKey)

@@ -147,8 +147,8 @@ struct OrcaAttentionTests {
     }
 
     @Test func aBotQuestionShowsAndOpensTheBot() {
-        let cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
-        let items = OrcaBotAsks.items(cache, worktrees: Self.homes("done"), orcaIsFrontmost: false)
+        var cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        let items = OrcaBotAsks.items(&cache, worktrees: Self.homes("done"), orcaIsFrontmost: false)
         #expect(items.map(\.id) == ["orca-ask:u1:e5"])
         #expect(items.first?.kind == .waiting)
         #expect(items.first?.title == "Ship it now?")
@@ -158,8 +158,8 @@ struct OrcaAttentionTests {
 
     @Test func aQuestionAskedInAGroupOpensItsRoom() {
         let room = O.decode(Self.response([#"{"worktreeId":"folder:g","displayName":"Team","path":"/Users/me/bots/group-team","isActive":false,"agents":[]}"#]))
-        let cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
-        let items = OrcaBotAsks.items(cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: false)
+        var cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        let items = OrcaBotAsks.items(&cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: false)
         #expect(items.first?.target == .orcaRoom(path: "/Users/me/bots/group-team", bot: "Helper"))
     }
 
@@ -177,25 +177,49 @@ struct OrcaAttentionTests {
         #expect(reads == 1)
         cache = OrcaBotAsks.read(cache, worktrees: Self.homes("done"), now: now.addingTimeInterval(10), list: { _ in reads += 1; return Self.askJSON })
         #expect(reads == 2)
-        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).count == 1)
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).count == 1)
         // Answered in Orca while nothing else moved: the full read catches it.
         cache = OrcaBotAsks.read(cache, worktrees: Self.homes("done"), now: now.addingTimeInterval(200), list: { _ in reads += 1; return Self.noAsks })
         #expect(reads == 3)
-        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).isEmpty)
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).isEmpty)
+    }
+
+    /// Seen for real: hidden while you looked at the room, it came back as new when you looked away.
+    @Test func aQuestionYouLookedAtStaysQuietUntilANewOne() {
+        let room = O.decode(Self.response([#"{"worktreeId":"folder:g","displayName":"Team","path":"/p","isActive":true,"agents":[]}"#]))
+        var cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: true).isEmpty)
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: false).isEmpty)
+        // Still unanswered on the next read: still quiet.
+        cache = OrcaBotAsks.read(cache, worktrees: Self.homes("working"), list: { _ in Self.askJSON })
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("working"), orcaIsFrontmost: false).isEmpty)
+        // A new question on the same item shows again.
+        let newer = Data(String(decoding: Self.askJSON, as: UTF8.self).replacingOccurrences(of: "\"e5\"", with: "\"e9\"").utf8)
+        cache = OrcaBotAsks.read(cache, worktrees: Self.homes("done"), list: { _ in newer })
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).map(\.id) == ["orca-ask:u1:e9"])
+    }
+
+    @Test func aClickedQuestionStaysQuiet() {
+        var cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        OrcaBotAsks.markSeen("orca-ask:u1:e5", in: &cache)
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).isEmpty)
     }
 
     @Test func aFailedReadKeepsTheQuestions() {
         var cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("working"), list: { _ in Self.askJSON })
         cache = OrcaBotAsks.read(cache, worktrees: Self.homes("done"), list: { _ in nil })
-        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).count == 1)
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done"), orcaIsFrontmost: false).count == 1)
     }
 
     @Test func aBotQuestionHidesWhileYouLookAtItsBotOrRoom() {
-        let cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
-        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done", active: true), orcaIsFrontmost: true).isEmpty)
         let room = O.decode(Self.response([#"{"worktreeId":"folder:g","displayName":"Team","isActive":true,"agents":[]}"#]))
-        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: true).isEmpty)
-        #expect(OrcaBotAsks.items(cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: false).count == 1)
+        // Orca in front on something else: it shows.
+        var cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: false).count == 1)
+        // On the bot's Home, or on the room it asked in: hidden.
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done", active: true), orcaIsFrontmost: true).isEmpty)
+        cache = OrcaBotAsks.read(.init(), worktrees: Self.homes("done"), list: { _ in Self.askJSON })
+        #expect(OrcaBotAsks.items(&cache, worktrees: Self.homes("done") + room, orcaIsFrontmost: true).isEmpty)
     }
 
     @Test func badOutputMeansNothing() {

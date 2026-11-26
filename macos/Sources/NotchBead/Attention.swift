@@ -355,6 +355,8 @@ enum OrcaBotAsks {
         var seen: [String: String] = [:]
         var asks: [String: [AttentionItem]] = [:]
         var readAt: Date = .distantPast
+        /// Questions you have looked at in Orca: they stay quiet until the bot asks a new one.
+        var seenAsks: Set<String> = []
     }
 
     /// Every bot is read again this often anyway, for questions answered or asked out of view.
@@ -383,6 +385,8 @@ enum OrcaBotAsks {
         }
         next.seen = next.seen.filter { bots.contains($0.key) }
         next.asks = next.asks.filter { bots.contains($0.key) }
+        let open = Set(next.asks.values.flatMap { $0.map(\.id) })
+        next.seenAsks = next.seenAsks.intersection(open)
         return next
     }
 
@@ -428,9 +432,11 @@ enum OrcaBotAsks {
         }
     }
 
-    /// The questions to show: all of them, unless Orca is in front on that bot's Home or the room it
-    /// asked in. One asked in a group's room takes you to that room.
-    static func items(_ cache: Cache, worktrees: [OrcaAttention.Worktree], orcaIsFrontmost: Bool) -> [AttentionItem] {
+    /// The questions to show. Orca in front on the bot's Home or the room it asked in counts as
+    /// seeing it, and a seen question stays quiet until it is answered or a new one comes (hiding it
+    /// only while on screen brought it back as new as soon as you looked away). One asked in a
+    /// group's room takes you to that room.
+    static func items(_ cache: inout Cache, worktrees: [OrcaAttention.Worktree], orcaIsFrontmost: Bool) -> [AttentionItem] {
         let onScreen = orcaIsFrontmost
             ? Set(worktrees.filter { $0.isActive == true }.flatMap { [$0.bot, $0.displayName].compactMap { $0 } })
             : []
@@ -439,16 +445,24 @@ enum OrcaBotAsks {
         for worktree in worktrees where (worktree.bot ?? "").isEmpty {
             if let name = worktree.displayName, let path = worktree.path, !path.isEmpty, rooms[name] == nil { rooms[name] = path }
         }
-        return cache.asks.sorted { $0.key < $1.key }.flatMap { bot, asks in
+        var seen = cache.seenAsks
+        let shown = cache.asks.sorted { $0.key < $1.key }.flatMap { bot, asks in
             asks.compactMap { ask -> AttentionItem? in
-                guard !onScreen.contains(bot) else { return nil }
                 let room = ask.project.flatMap { $0.contains(" · ") ? $0.components(separatedBy: " · ").last : nil }
-                if let room, onScreen.contains(room) { return nil }
+                if onScreen.contains(bot) || room.map(onScreen.contains) == true { seen.insert(ask.id) }
+                guard !seen.contains(ask.id) else { return nil }
                 var ask = ask
                 if let room, let path = rooms[room] { ask.target = .orcaRoom(path: path, bot: bot) }
                 return ask
             }
         }
+        cache.seenAsks = seen
+        return shown
+    }
+
+    /// You clicked it in Bead: seen, like looking at it in Orca.
+    static func markSeen(_ id: String, in cache: inout Cache) {
+        if id.hasPrefix("orca-ask:") { cache.seenAsks.insert(id) }
     }
 }
 
